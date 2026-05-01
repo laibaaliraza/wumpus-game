@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Wumpus AI Dashboard</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Quicksand:wght@300;500;700&family=Fira+Code:wght@400;500&display=swap');
+        
+        :root {
+            --bg: #0a0a0c;
+            --surface: #16161d;
+            --accent: #2dd4bf; /* Emerald Seafoam */
+            --secondary: #8b5cf6; /* Midnight Purple */
+            --danger: #fb7185;
+            --glass: rgba(255, 255, 255, 0.03);
+        }
+
+        body {
+            background-color: var(--bg);
+            color: #e2e8f0;
+            font-family: 'Quicksand', sans-serif;
+            margin: 0;
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* Sidebar & Dashboard Styles */
+        #dashboard {
+            width: 320px;
+            background: var(--surface);
+            border-right: 1px solid rgba(255,255,255,0.05);
+            padding: 40px 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .stat-card {
+            background: var(--glass);
+            padding: 20px;
+            border-radius: 20px;
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+
+        .label { font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: var(--secondary); font-weight: 700; }
+        .value { font-size: 32px; font-weight: 700; margin-top: 5px; color: #fff; }
+
+        /* Logic Terminal */
+        #terminal {
+            flex-grow: 1;
+            background: #000;
+            border-radius: 15px;
+            padding: 15px;
+            font-family: 'Fira Code', monospace;
+            font-size: 11px;
+            color: var(--accent);
+            overflow-y: auto;
+            border: 1px solid rgba(45, 212, 191, 0.2);
+        }
+
+        /* Main Game View */
+        main {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        #grid {
+            display: grid;
+            gap: 12px;
+            padding: 25px;
+            background: var(--surface);
+            border-radius: 30px;
+            border: 1px solid rgba(255,255,255,0.05);
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+
+        .cell {
+            width: 85px; height: 85px;
+            background: rgba(255,255,255,0.02);
+            border: 1px solid rgba(255,255,255,0.05);
+            border-radius: 18px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            position: relative;
+        }
+
+        .cell:hover { background: rgba(255,255,255,0.05); transform: translateY(-3px); border-color: var(--accent); }
+        .cell.active { border: 2px solid var(--accent); background: rgba(45, 212, 191, 0.1); box-shadow: 0 0 20px rgba(45, 212, 191, 0.2); }
+        .cell.safe-tile { background: rgba(45, 212, 191, 0.03); border-color: rgba(45, 212, 191, 0.3); }
+
+        /* Overlays */
+        .overlay {
+            position: fixed; inset: 0; background: var(--bg);
+            display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 1000;
+        }
+
+        button {
+            background: linear-gradient(135deg, var(--accent), var(--secondary));
+            color: white; border: none; padding: 15px 45px;
+            border-radius: 50px; font-weight: 700; cursor: pointer;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3); transition: 0.3s;
+        }
+        button:hover { transform: scale(1.05); filter: brightness(1.1); }
+
+        .hazard { font-size: 32px; opacity: 0.2; transition: 0.5s; }
+        .percept-row { position: absolute; bottom: 8px; font-size: 14px; display: flex; gap: 4px; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="start-overlay" class="overlay">
+        <h1 style="font-size: 3.5rem; margin-bottom: 0;">Wumpus Explorer</h1>
+        <p style="color: var(--secondary); letter-spacing: 5px; margin-bottom: 40px; font-weight: 700;">AI LOGIC SYSTEM</p>
+        <button onclick="initGame()">BOOT SYSTEM</button>
+    </div>
+
+    <div id="dashboard" class="hidden">
+        <div class="stat-card">
+            <div class="label">Total Score</div>
+            <div id="ui-score" class="value">1000</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Move Count</div>
+            <div id="ui-moves" class="value">0</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">AI Inferences</div>
+            <div id="ui-steps" class="value">0</div>
+        </div>
+        
+        <div class="label" style="margin-top: 10px;">Resolution Log</div>
+        <div id="terminal">
+            > Initializing Kernels...<br>
+            > Waiting for input...
+        </div>
+    </div>
+
+    <main id="game-view" class="hidden">
+        <div id="grid"></div>
+    </main>
+
+    <div id="end-overlay" class="overlay hidden">
+        <h1 id="end-title" style="font-size: 5rem;"></h1>
+        <button onclick="location.reload()">REBOOT SYSTEM</button>
+    </div>
+
+<script>
+    let world = null;
+    let pos = {r: 0, c: 0};
+    let score = 1000;
+    let moves = 0;
+
+    async function initGame() {
+        const res = await fetch('http://127.0.0.1:5000/init', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({size: 4})
+        });
+        world = await res.json();
+        
+        document.getElementById('start-overlay').classList.add('hidden');
+        document.getElementById('dashboard').classList.remove('hidden');
+        document.getElementById('game-view').classList.remove('hidden');
+        
+        render();
+        update(0, 0);
+    }
+
+    function render() {
+        const grid = document.getElementById('grid');
+        grid.style.gridTemplateColumns = `repeat(4, 85px)`;
+        grid.innerHTML = '';
+        for(let r=0; r<4; r++) {
+            for(let c=0; c<4; c++) {
+                const cell = document.createElement('div');
+                cell.id = `cell-${r}-${c}`;
+                cell.className = 'cell';
+                cell.onclick = () => update(r, c);
+                
+                let haz = "";
+                if(r === world.wumpus[0] && c === world.wumpus[1]) haz = "👹";
+                else if(r === world.gold[0] && c === world.gold[1]) haz = "💎";
+                else if(world.pits.some(p => p[0] === r && p[1] === c)) haz = "🕳️";
+
+                let percs = "";
+                world.percepts[`${r}-${c}`].forEach(p => percs += (p === "Breeze" ? "🌬️" : "🤢"));
+
+                cell.innerHTML = `<div class="hazard">${haz}</div><div class="percept-row">${percs}</div>`;
+                grid.appendChild(cell);
+            }
+        }
+    }
+
+    async function update(r, c) {
+        if(Math.abs(r-pos.r) + Math.abs(c-pos.c) > 1 && !(r===0 && c===0)) return;
+
+        moves++;
+        score -= 1;
+        
+        const res = await fetch('http://127.0.0.1:5000/check_logic', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({r, c})
+        });
+        const data = await res.json();
+
+        // Update Dashboard
+        document.getElementById('ui-moves').innerText = moves;
+        document.getElementById('ui-score').innerText = score;
+        document.getElementById('ui-steps').innerText = data.steps;
+        
+        const term = document.getElementById('terminal');
+        term.innerHTML = data.logs.map(l => `> ${l}`).join('<br>') + "<br>" + term.innerHTML;
+
+        // Cell States
+        document.querySelectorAll('.cell').forEach(el => el.classList.remove('active', 'safe-tile'));
+        const active = document.getElementById(`cell-${r}-${c}`);
+        active.classList.add('active');
+        if(data.safe) active.classList.add('safe-tile');
+
+        // Logic Check
+        const isW = (r === world.wumpus[0] && c === world.wumpus[1]);
+        const isP = world.pits.some(p => p[0] === r && p[1] === c);
+        const isG = (r === world.gold[0] && c === world.gold[1]);
+
+        if(isW || isP) {
+            score -= 1000;
+            showEnd("TERMINATED", "var(--danger)");
+        } else if(isG) {
+            score += 1000;
+            showEnd("GOLD SECURED", "var(--accent)");
+        } else {
+            pos = {r, c};
+        }
+    }
+
+    function showEnd(msg, color) {
+        setTimeout(() => {
+            document.getElementById('end-overlay').classList.remove('hidden');
+            const title = document.getElementById('end-title');
+            title.innerText = msg;
+            title.style.color = color;
+        }, 400);
+    }
+</script>
+</body>
+</html>
